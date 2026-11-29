@@ -1,0 +1,76 @@
+name: Release Windows installer
+
+on:
+  push:
+    tags:
+      - 'releases/v*.*.*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Check release version
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -cnotmatch '^releases/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            throw "Expected a tag named releases/vX.Y.Z: $tag"
+          }
+          $version = & .\tools\Version-Bump.ps1 current
+          if ($tag -cne "releases/v$version") {
+            throw "Tag $tag does not match project version $version."
+          }
+          "FILEQLICK_VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Install Inno Setup compiler
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+          $directory = Join-Path $env:RUNNER_TEMP 'InnoSetup6'
+          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $installer
+          $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+          if ($hash -ne 'A549929319F9120716677C685535CA4671E4B937B5FDC87E2585F32D8EB30E8C') {
+            throw 'Inno Setup compiler download did not match the pinned SHA-256.'
+          }
+          $process = Start-Process -FilePath $installer -ArgumentList @(
+            '/PORTABLE=1', '/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="{0}"' -f $directory)
+          ) -WindowStyle Hidden -Wait -PassThru
+          $compiler = Join-Path $directory 'ISCC.exe'
+          if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $compiler -PathType Leaf)) {
+            throw "Inno Setup compiler installation failed with exit code $($process.ExitCode)."
+          }
+          "FILEQLICK_ISCC=$compiler" >> $env:GITHUB_ENV
+
+      - name: Build installer
+        shell: pwsh
+        run: .\tools\Publish-FileQlick.ps1 -CompilerPath $env:FILEQLICK_ISCC
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $installer = Get-Item -LiteralPath ".\artifacts\FileQlick-Setup-v${env:FILEQLICK_VERSION}-win-x64.exe"
+          $tag = $env:GITHUB_REF_NAME
+          $release = gh release view $tag --json assets 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag $installer.FullName --verify-tag --generate-notes --title "FileQlick v$env:FILEQLICK_VERSION"
+          } elseif ($installer.Name -notin ($release | ConvertFrom-Json).assets.name) {
+            gh release upload $tag $installer.FullName
+          } else {
+            Write-Output "Installer already present on release $tag."
+            exit 0
+          }
+          if ($LASTEXITCODE -ne 0) { throw "GitHub Release publishing failed with exit code $LASTEXITCODE." }
