@@ -16,7 +16,7 @@ constexpr COLORREF Surface = RGB(241, 247, 244);
 constexpr COLORREF Ink = RGB(21, 45, 37);
 constexpr COLORREF Muted = RGB(199, 226, 216);
 constexpr COLORREF Accent = RGB(28, 104, 79);
-constexpr int ChooseFile = 1, ChooseFolder = 2, Refresh = 3, FirstCopy = 100;
+constexpr int ChooseFile = 1, ChooseFolder = 2, Refresh = 3, Restore = 4, FirstCard = 100;
 
 void fill(HDC dc, RECT box, COLORREF color) {
     SetDCBrushColor(dc, color);
@@ -102,18 +102,19 @@ private:
         Network network;
         std::string link;
         qrcodegen::QrCode qr;
-        HWND copy;
+        HWND copy, hide;
     };
 
     HINSTANCE instance_;
     Language language_;
     std::unique_ptr<ShareServer> server_;
-    HWND hwnd_{}, panel_{}, status_{}, refresh_{}, file_{}, folder_{};
+    HWND hwnd_{}, panel_{}, status_{}, refresh_{}, restore_{}, file_{}, folder_{};
     HBRUSH surface_{};
     HFONT font_{}, heading_{};
     UINT dpi_ = 96;
     int scroll_ = 0, columns_ = 1;
     std::vector<Card> cards_;
+    std::vector<Network> hidden_;
 
     int px(int value) const { return MulDiv(value, static_cast<int>(dpi_), 96); }
     const wchar_t* t(Text key) const { return text(language_, key); }
@@ -154,10 +155,13 @@ private:
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
         heading_ = CreateFontW(-MulDiv(17, static_cast<int>(dpi_), 72), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
-        for (const HWND child : {status_, refresh_, file_, folder_}) {
+        for (const HWND child : {status_, refresh_, restore_, file_, folder_}) {
             if (child) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
         }
-        for (auto& card : cards_) SendMessageW(card.copy, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+        for (auto& card : cards_) {
+            for (auto child : {card.copy, card.hide})
+                SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+        }
         if (previousFont) DeleteObject(previousFont);
         if (previousHeading) DeleteObject(previousHeading);
     }
@@ -189,6 +193,7 @@ private:
 
     void share_controls() {
         status_ = control(hwnd_, L"STATIC", t(Text::Starting), SS_ENDELLIPSIS | SS_CENTERIMAGE);
+        restore_ = button(hwnd_, Text::RestoreQr, Restore);
         refresh_ = button(hwnd_, Text::Refresh, Refresh);
         panel_ = CreateWindowExW(WS_EX_CONTROLPARENT, CardsClass, L"", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_VSCROLL,
             0, 0, 0, 0, hwnd_, nullptr, instance_, this);
@@ -204,18 +209,61 @@ private:
             SetWindowTextW(status_, t(Text::NetworkFailed));
             return;
         }
-        for (const auto& card : cards_) DestroyWindow(card.copy);
+        for (const auto& card : cards_) {
+            DestroyWindow(card.copy);
+            DestroyWindow(card.hide);
+        }
+        hidden_.clear();
         cards_.clear();
         scroll_ = 0;
-        int id = FirstCopy;
+        int id = FirstCard;
         for (auto& network : adapters) {
+            if (network.qr_hidden()) {
+                hidden_.push_back(std::move(network));
+                continue;
+            }
             const auto link = server_->link(network.address);
             cards_.push_back({std::move(network), link,
                 qrcodegen::QrCode::encodeText(link.c_str(), qrcodegen::QrCode::Ecc::MEDIUM),
-                button(panel_, Text::CopyLink, id++)});
+                button(panel_, Text::CopyLink, id++), button(panel_, Text::HideQr, id++)});
         }
-        SetWindowTextW(status_, t(cards_.empty() ? Text::NoNetwork : Text::Ready));
+        ShowWindow(restore_, hidden_.empty() ? SW_HIDE : SW_SHOWNA);
+        SetWindowTextW(status_, t(adapters.empty() ? Text::NoNetwork :
+            cards_.empty() ? Text::Hidden : Text::Ready));
         layout_cards();
+    }
+
+    void change_visibility(const Network& network, bool hidden) {
+        if (!network.set_qr_hidden(hidden)) {
+            SetWindowTextW(status_, t(Text::SaveFailed));
+            return;
+        }
+        SetFocus(refresh_);
+        refresh_cards();
+        if (hidden && !cards_.empty()) SetWindowTextW(status_, t(Text::Hidden));
+    }
+
+    void restore_menu() {
+        if (hidden_.empty()) return;
+        const auto menu = CreatePopupMenu();
+        if (!menu) return;
+        for (size_t i = 0; i < hidden_.size(); ++i) {
+            const auto& network = hidden_[i];
+            std::wstring name;
+            for (auto ch : network.name) {
+                if (ch == L'&') name += ch;
+                name += ch;
+            }
+            name += L"  (" + wide(network.address) + L")";
+            AppendMenuW(menu, MF_STRING, i + 1, name.c_str());
+        }
+        RECT box{};
+        GetWindowRect(restore_, &box);
+        const auto choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_NONOTIFY,
+            box.right, box.bottom, 0, hwnd_, nullptr);
+        DestroyMenu(menu);
+        if (choice > 0 && static_cast<size_t>(choice) <= hidden_.size())
+            change_visibility(hidden_[choice - 1], false);
     }
 
     void choose(bool folder) {
@@ -262,6 +310,7 @@ private:
         } else if (panel_ && status_ && refresh_) {
             const int width = bounds.right;
             const int height = bounds.bottom;
+            MoveWindow(restore_, width - px(156), px(16), px(132), px(26), TRUE);
             MoveWindow(panel_, px(16), px(113), std::max(0, width - px(32)), std::max(0, height - px(165)), TRUE);
             MoveWindow(status_, px(16), height - px(46), std::max(0, width - px(181)), px(34), TRUE);
             MoveWindow(refresh_, width - px(154), height - px(46), px(138), px(34), TRUE);
@@ -284,6 +333,7 @@ private:
         SetScrollInfo(panel_, SB_VERT, &scrolling, TRUE);
         for (size_t i = 0; i < cards_.size(); ++i) {
             const auto box = card_bounds(i);
+            MoveWindow(cards_[i].hide, box.right - px(136), box.top + px(244), px(124), px(36), TRUE);
             MoveWindow(cards_[i].copy, box.left + px(12), box.top + px(244), px(116), px(36), TRUE);
         }
         InvalidateRect(panel_, nullptr, FALSE);
@@ -308,7 +358,7 @@ private:
             fill(dc, {px(16), px(12), bounds.right - px(16), px(104)}, Ink);
             const auto kind = std::wstring(t(Text::Brand)) + L"  /  " +
                 t(server_->target().is_directory() ? Text::FolderShare : Text::FileShare);
-            label(dc, font_, kind, {px(30), px(17), bounds.right - px(28), px(41)}, Muted);
+            label(dc, font_, kind, {px(30), px(17), bounds.right - px(hidden_.empty() ? 28 : 164), px(41)}, Muted);
             label(dc, heading_, server_->target().name(language_), {px(30), px(38), bounds.right - px(28), px(73)}, RGB(255,255,255));
             label(dc, font_, server_->target().path().native(), {px(30), px(74), bounds.right - px(28), px(96)}, Muted);
         }
@@ -321,6 +371,11 @@ private:
         HDC dc = BeginPaint(panel_, &paint);
         const auto saved = SaveDC(dc);
         fill(dc, paint.rcPaint, Surface);
+        if (cards_.empty() && !hidden_.empty()) {
+            RECT area{};
+            GetClientRect(panel_, &area);
+            label(dc, font_, t(Text::AllHidden), area, Ink, DT_CENTER);
+        }
         for (size_t i = 0; i < cards_.size(); ++i) {
             const auto box = card_bounds(i);
             RECT visible{};
@@ -388,6 +443,7 @@ private:
             case WM_COMMAND:
                 if (HIWORD(wp) != BN_CLICKED) break;
                 if (LOWORD(wp) == ChooseFile || LOWORD(wp) == ChooseFolder) self->choose(LOWORD(wp) == ChooseFolder);
+                else if (LOWORD(wp) == Restore) self->restore_menu();
                 else if (LOWORD(wp) == Refresh) self->refresh_cards();
                 return 0;
             case WM_MOUSEWHEEL:
@@ -435,8 +491,14 @@ private:
                 break;
             case WM_VSCROLL: self->scroll(wp); return 0;
             case WM_COMMAND:
-                if (HIWORD(wp) == BN_CLICKED && LOWORD(wp) >= FirstCopy)
-                    self->copy(LOWORD(wp) - FirstCopy);
+                if (HIWORD(wp) == BN_CLICKED && LOWORD(wp) >= FirstCard) {
+                    const size_t action = LOWORD(wp) - FirstCard;
+                    const auto index = action / 2;
+                    if (index < self->cards_.size()) {
+                        if (action % 2) self->change_visibility(self->cards_[index].network, true);
+                        else self->copy(index);
+                    }
+                }
                 return 0;
             }
         } catch (const std::exception&) {

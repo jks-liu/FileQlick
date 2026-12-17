@@ -29,7 +29,7 @@ add_library(fileqlick_core STATIC
 target_compile_definitions(fileqlick_core PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
 target_compile_options(fileqlick_core PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/permissive->")
 target_include_directories(fileqlick_core PUBLIC src/native)
-target_link_libraries(fileqlick_core PRIVATE httplib::httplib LibArchive::LibArchive ws2_32 iphlpapi bcrypt)
+target_link_libraries(fileqlick_core PRIVATE httplib::httplib LibArchive::LibArchive ws2_32 iphlpapi bcrypt ole32 advapi32)
 
 add_executable(FileQlick WIN32 src/native/main.cpp src/native/window.cpp "${qrcodegen_SOURCE_DIR}/cpp/qrcodegen.cpp"
     "${CMAKE_CURRENT_BINARY_DIR}/generated/version.rc" src/native/FileQlick.manifest)

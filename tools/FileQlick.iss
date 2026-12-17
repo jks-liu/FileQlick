@@ -56,6 +56,7 @@ Type: dirifempty; Name: "{userprograms}\码递 FileQlick"
 Name: "{group}\FileQlick"; Filename: "{app}\FileQlick.exe"
 
 [Registry]
+Root: HKA; Subkey: "Software\FileQlick\HiddenNetworks"; Flags: dontcreatekey uninsdeletekey
 Root: HKA; Subkey: "Software\FileQlick"; ValueType: string; ValueName: "Language"; ValueData: "{cm:AppLanguageTag}"; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKA; Subkey: "Software\Classes\*\shell\FileQlick.Share"; ValueType: string; ValueName: "MUIVerb"; ValueData: "{cm:ShareTitle}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\*\shell\FileQlick.Share"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"

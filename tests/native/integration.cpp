@@ -121,6 +121,15 @@ bool wait_for(const std::function<bool()>& check) {
 }
 
 int main() try {
+    Network first{L"Wi-Fi", "192.168.1.20", 0xc0a80114, 24, token()};
+    Network other = first;
+    other.visibilityKey = token();
+    require(!first.qr_hidden() && first.set_qr_hidden(true), "hide a network");
+    auto renewed = first;
+    renewed.address = "192.168.1.21";
+    ++renewed.ip;
+    require(renewed.qr_hidden() && !other.qr_hidden(), "persist per network across address changes");
+    require(renewed.set_qr_hidden(false) && !first.qr_hidden(), "restore a network");
     Fixture fixture;
     const std::wstring folderName = L"共享目录";
     const std::wstring nestedName = L"子目录 +";

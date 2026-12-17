@@ -9,6 +9,10 @@ struct Network {
     std::string address;
     std::uint32_t ip;
     unsigned prefix;
+    std::string visibilityKey;
+
+    bool qr_hidden() const;
+    bool set_qr_hidden(bool hidden) const;
 
     bool contains(const std::string& peer) const;
 };
